@@ -3,7 +3,7 @@
 // https://github.com/jackclark/smart-eq-home-assistant
 // This file is the same in both repos. Everything about one car lives in car.js.
 import {
-  ACESFilmicToneMapping, Box3, BoxGeometry, BufferGeometry, CanvasTexture, CatmullRomCurve3, CylinderGeometry,
+  ACESFilmicToneMapping, Box3, BoxGeometry, CanvasTexture, CatmullRomCurve3, CylinderGeometry,
   DirectionalLight, DoubleSide, ExtrudeGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial,
   PerspectiveCamera, PlaneGeometry, PMREMGenerator, RepeatWrapping, Scene, Shape, ShapeGeometry, SphereGeometry,
   Sprite, SpriteMaterial, SRGBColorSpace, TubeGeometry, Vector2, Vector3, WebGLRenderer,
@@ -16,9 +16,33 @@ const DAY = 86400000;
 const KM_PER_MI = 1.609344;
 const MISSING = ['unknown', 'unavailable', '', 'None'];
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+// The only way this file writes HTML. Every value put into the template is escaped, unless it came from
+// html`` itself. Names and states come from other integrations, so none of them can be trusted as markup.
+class Html {
+  constructor(text) { this.text = text; }
+  toString() { return this.text; }
+}
+const plain = (v) => {
+  if (v instanceof Html) return v.text;
+  if (Array.isArray(v)) return v.map(plain).join('');
+  return v === undefined || v === null || v === false ? '' : String(v).replace(/[&<>"']/g, (c) => ESCAPES[c]);
+};
+export function html(parts, ...values) {
+  return new Html(parts.reduce((out, part, i) => out + plain(values[i - 1]) + part));
+}
 
 // ---- reading Home Assistant ----
+// What a myenergi zappi is asked for.
+const ZAPPI = {
+  zappi_plug: ['sensor', 'plug_status'],
+  zappi_power: ['sensor', 'internal_load_ct1'],
+  zappi_session: ['sensor', 'charge_added_session'],
+  zappi_mode: ['select', 'charge_mode'],
+};
+const fits = (id, domain, name) => id.startsWith(`${domain}.`) && (id.endsWith(`_${name}`) || id === `${domain}.${name}`);
+
 export class Reader {
   constructor(car) {
     this.car = car;
@@ -27,27 +51,67 @@ export class Reader {
 
   update(hass, config) {
     const count = Object.keys(hass.states).length;
-    if (config !== this.config || count !== this.count) this.found.clear();
+    if (config !== this.config || count !== this.count || hass.entities !== this.hass?.entities) {
+      this.found.clear();
+      this.devices = {};
+    }
     Object.assign(this, { hass, config, count });
     return this;
   }
 
-  // sensor.<prefix>_<name>, or the same with an area in front (sensor.garden_<prefix>_<name>),
-  // which is how Home Assistant names entities added after the car was put in an area.
+  // Entities on one device, or on every device of one integration, from Home Assistant's own list.
+  _registered(test) {
+    return Object.values(this.hass.entities ?? {}).filter(test);
+  }
+
+  // The device picked in the card's settings, or else the one that has the most of the entities we want.
+  device(kind) {
+    if (this.devices[kind]) return this.devices[kind].id;
+    const { platform, entities } = kind === 'car' ? this.car : { platform: 'myenergi', entities: ZAPPI };
+    let id = this.config[kind === 'car' ? 'device' : 'charger_device'];
+    if (!id) {
+      const score = {};
+      for (const e of this._registered((x) => x.platform === platform && x.device_id)) {
+        if (Object.values(entities).some(([domain, name]) => fits(e.entity_id, domain, name))) score[e.device_id] = (score[e.device_id] ?? 0) + 1;
+      }
+      id = Object.keys(score).sort((a, b) => score[b] - score[a])[0];
+    }
+    this.devices[kind] = { id };
+    return id;
+  }
+
+  // Where each reading comes from. In order: the entity picked in the settings; `prefix`, if it's set;
+  // the car's device; and last, the names the integration gives a car that hasn't been renamed.
   id(key) {
     if (this.found.has(key)) return this.found.get(key);
-    const own = this.config.entities?.[key];
-    const [domain, name] = this.car.entities[key] ?? [];
-    let id = own;
+    const kind = key in ZAPPI ? 'charger' : 'car';
+    const [domain, name] = (kind === 'car' ? this.car.entities : ZAPPI)[key] ?? [];
+    let id = this.config.entities?.[key];
     if (!id && domain) {
-      const tail = `${this.config.prefix ?? this.car.prefix}_${name}`;
-      id = `${domain}.${tail}`;
-      if (!this.hass.states[id]) {
-        id = Object.keys(this.hass.states).find((e) => e.startsWith(`${domain}.`) && e.endsWith(`_${tail}`)) ?? id;
-      }
+      const own = kind === 'car' ? this.config.prefix : this.config.charger;
+      const picked = this.config[kind === 'car' ? 'device' : 'charger_device'];
+      const prefix = typeof own === 'string' && own ? own : undefined;
+      const device = picked || !prefix ? this.device(kind) : undefined;
+      const all = device ? this._registered((e) => e.device_id === device).map((e) => e.entity_id) : Object.keys(this.hass.states);
+      const tail = device ? name : `${prefix ?? (kind === 'car' ? this.car.prefix : 'car_charger')}_${name}`;
+      // The shortest match is the plainest: "..._range" before "..._total_range".
+      id = all.filter((e) => fits(e, domain, tail)).sort((a, b) => a.length - b.length)[0] ?? this._loose(kind, domain, tail, name, device);
     }
     this.found.set(key, id);
     return id;
+  }
+
+  // The zappi's names have its serial number in the middle: sensor.<prefix>_myenergi_zappi_<serial>_<name>.
+  _loose(kind, domain, tail, name, device) {
+    if (kind === 'car' || device) return undefined;
+    const start = `${domain}.${tail.slice(0, -name.length)}`;
+    return Object.keys(this.hass.states).find((e) => e.startsWith(start) && e.endsWith(`_${name}`));
+  }
+
+  // Whether an entity belongs to this car, for the ones that aren't known by name in advance.
+  mine(entityId) {
+    const device = this.config.prefix && !this.config.device ? undefined : this.device('car');
+    return device ? this.hass.entities[entityId]?.device_id === device : entityId.includes(this.config.prefix ?? this.car.prefix);
   }
 
   obj(key) {
@@ -96,8 +160,8 @@ export class Reader {
 
   // The card's own setting, or else the grid price from the Energy dashboard.
   get priceSource() {
-    const { price } = this.config;
-    return price === undefined || price === null || price === '' ? energy.price : price;
+    const { price, price_entity: sensor } = this.config;
+    return [price, sensor].find((p) => p !== undefined && p !== null && p !== '') ?? energy.price;
   }
 
   price() {
@@ -126,30 +190,20 @@ export class Reader {
     return this.miles ? `${(km / KM_PER_MI / kwh).toFixed(1)} mi/kWh` : `${((kwh / km) * 100).toFixed(1)} kWh/100 km`;
   }
 
-  // A myenergi zappi, shared by both cars.
+  // A myenergi zappi, which may be shared with another car.
   zappi() {
-    const name = this.config.charger ?? 'car_charger';
-    if (!name) return undefined;
-    const plug = this.hass.states[`sensor.${name}_plug_status`];
-    if (!plug || MISSING.includes(plug.state)) return undefined;
-    if (!this.found.has('zappi')) {
-      this.found.set('zappi', Object.keys(this.hass.states)
-        .find((e) => e.startsWith(`sensor.${name}_`) && e.endsWith('_internal_load_ct1')));
-    }
-    const load = this.hass.states[this.found.get('zappi')];
-    const w = parseFloat(load?.state);
-    if (!this.found.has('zappi_mode')) {
-      this.found.set('zappi_mode', Object.keys(this.hass.states)
-        .find((e) => e.startsWith(`select.${name}_`) && e.endsWith('_charge_mode')));
-    }
+    if (this.config.charger === false) return undefined;
+    const plug = this.obj('zappi_plug');
+    if (!plug) return undefined;
+    const w = this.num('zappi_power');
     return {
       text: plug.state,
-      mode: this.hass.states[this.found.get('zappi_mode')]?.state,
+      mode: this.text('zappi_mode'),
       since: Date.parse(plug.last_changed),
       plugged: plug.state !== 'EV Disconnected',
       charging: plug.state === 'Charging',
-      kw: Number.isFinite(w) ? (load.attributes.unit_of_measurement === 'kW' ? w : w / 1000) : undefined,
-      session: parseFloat(this.hass.states[`sensor.${name}_charge_added_session`]?.state),
+      kw: w === undefined || this.unit('zappi_power') === 'kW' ? w : w / 1000,
+      session: this.num('zappi_session'),
     };
   }
 
@@ -207,7 +261,7 @@ export function day(t) {
 function statusText(r, v) {
   let text;
   if (v.soc === undefined && v.range === undefined && v.locked === undefined) {
-    return [...r.found.values()].some((id) => r.hass.states[id]) ? 'Waiting for the car' : `Can't find ${r.config.prefix ?? r.car.prefix}. Check the prefix`;
+    return [...r.found.values()].some((id) => r.hass.states[id]) ? 'Waiting for the car' : 'Can\'t find the car. Pick it in this card\'s settings';
   }
   if (v.charging) {
     text = v.out ? 'Charging away from home' : 'Charging';
@@ -247,21 +301,54 @@ const BASE_CSS = `
 `;
 
 class CarCard extends HTMLElement {
-  static getStubConfig() { return {}; }
+  // When the card is added, fill in the car that was found, so the settings show which one it is.
+  static getStubConfig(hass) {
+    const device = hass?.entities && new Reader(this.car).update(hass, {}).device('car');
+    return device ? { device } : {};
+  }
 
+  // Home Assistant draws the settings form from this.
   static getConfigForm() {
+    const { car } = this;
+    const pick = (options, custom) => ({ select: { mode: 'dropdown', options, ...(custom && { custom_value: true }) } });
+    const entity = ([key, [domain]]) => ({ name: key, selector: { entity: { filter: { domain } } } });
+    const names = Object.fromEntries([...Object.entries(car.entities), ...Object.entries(ZAPPI)].map(([key, [, name]]) => {
+      const words = `${key in ZAPPI ? 'zappi ' : ''}${name.replaceAll('_', ' ')}`;
+      return [key, words[0].toUpperCase() + words.slice(1)];
+    }));
+    const options = {
+      units: { label: 'Distance in', selector: pick(['km', 'mi']) },
+      price: { label: 'Price per kWh', help: 'Leave empty to use the Energy dashboard\'s price', selector: { number: { min: 0, step: 'any', mode: 'box' } } },
+      price_entity: { label: 'Or a price sensor', selector: { entity: { filter: { domain: ['sensor', 'input_number', 'number'] } } } },
+      color: { label: 'Paint', help: 'Pick one, or type a colour such as #22456b', selector: pick(Object.keys(car.paints), true) },
+      charger: { label: 'Show the zappi', selector: { boolean: {} }, default: true },
+      charger_color: { label: 'Zappi colour', selector: pick(['white', 'black']) },
+      show: { label: 'Rows before "Show all"', selector: { number: { min: 1, max: 50, mode: 'box' } } },
+      road_factor: { label: 'Road distance home, as a multiple of the straight line', selector: { number: { min: 1, max: 3, step: 0.1, mode: 'box' } } },
+      ...car.options,
+    };
+    const field = (name) => ({ name, selector: options[name].selector, ...('default' in options[name] && { default: options[name].default }) });
     return {
       schema: [
-        { name: 'prefix', selector: { text: {} } },
-        { name: 'charger', selector: { text: {} } },
-        { name: 'price', selector: { text: {} } },
-        { name: 'units', selector: { select: { mode: 'dropdown', options: ['km', 'mi'] } } },
-        { name: 'color', selector: { text: {} } },
-        { name: 'charger_color', selector: { select: { mode: 'dropdown', options: ['white', 'black'] } } },
+        { name: 'device', selector: { device: { filter: { integration: car.platform } } } },
+        { name: 'charger_device', selector: { device: { filter: { integration: 'myenergi' } } } },
+        ...this.fields.filter((name) => name in options).map(field),
+        {
+          name: 'entities', type: 'expandable', title: 'Choose sensors one by one', icon: 'mdi:tune',
+          schema: [...Object.entries(car.entities), ...Object.entries(ZAPPI)].map(entity),
+        },
       ],
-      computeLabel: (s) => ({
-        prefix: 'Car prefix', charger: 'Zappi prefix', price: 'Price per kWh, or a sensor (blank: from the Energy dashboard)', units: 'Units', color: 'Paint (3D card)', charger_color: 'Zappi colour (3D card)',
-      }[s.name]),
+      computeLabel: ({ name }) => ({ device: 'Your car', charger_device: 'Your zappi' })[name] ?? options[name]?.label ?? names[name] ?? name,
+      computeHelper: ({ name }) => ({
+        // The device pickers don't show their label, so say which is which here.
+        device: 'Your car. Found on its own if you leave this empty', charger_device: 'Your zappi. Found on its own if you leave this empty',
+        entities: 'Only needed if a reading is missing or wrong. Anything left empty is found from your car',
+      })[name] ?? options[name]?.help,
+      // These are fine in YAML, but the form would mangle them.
+      assertConfig: (config) => {
+        if (config.price !== undefined && typeof config.price !== 'number') throw new Error('Use price_entity for a sensor. Other prices can only be edited in YAML.');
+        if (config.charger !== undefined && typeof config.charger !== 'boolean') throw new Error('A zappi prefix can only be edited in YAML.');
+      },
     };
   }
 
@@ -294,14 +381,20 @@ class CarCard extends HTMLElement {
       asked.then(() => this._refresh());
     }
     const price = r.priceSource;
-    const ids = [...r.found.values(), `sensor.${this._config.charger ?? 'car_charger'}_plug_status`,
-      `sensor.${this._config.charger ?? 'car_charger'}_charge_added_session`, typeof price === 'string' ? price : undefined];
+    const ids = [...r.found.values(), typeof price === 'string' ? price : undefined];
     const now = ids.map((id) => this._hass.states[id]);
     now.push(price);
     now.push(Math.floor(Date.now() / 60000)); // keeps "5 min ago" right
     if (this._seen?.length === now.length && now.every((s, i) => s === this._seen[i])) return;
     this._seen = now;
     this._render(r, r.view());
+  }
+
+  _frame(css, content) {
+    const style = document.createElement('style');
+    style.textContent = css;
+    this.shadowRoot.innerHTML = html`${content}`;
+    this.shadowRoot.prepend(style);
   }
 
   _more(entityId) {
@@ -490,6 +583,8 @@ function makeZappi() {
 }
 
 export class Car3dCard extends CarCard {
+  static fields = ['color', 'steering', 'units', 'tyre_unit', 'tank', 'charger', 'charger_color'];
+
   getCardSize() { return 7; }
   getGridOptions() { return { columns: 'full', rows: 'auto', min_columns: 6 }; }
   connectedCallback() { if (this.shadowRoot) this._start3d(); }
@@ -497,18 +592,18 @@ export class Car3dCard extends CarCard {
 
   _build() {
     const m = this.car.model;
-    this.shadowRoot.innerHTML = `<style>${CSS_3D}</style>
+    this._frame(CSS_3D, html`
       <ha-card><div class="wrap">
         <div class="head"><div class="status"></div><div class="when"></div></div>
         <div class="stage"><div class="view"></div>
-          ${Object.keys(TYRES).map((k) => `<button class="tyre" data-key="${k}"></button>`).join('')}</div>
+          ${Object.keys(TYRES).map((k) => html`<button class="tyre" data-key="${k}"></button>`)}</div>
         <div class="info">
           <div class="gauges"></div>
           <div class="stats"></div>
           <div class="credit">3D model: <a href="${m.source}" target="_blank" rel="noopener">${m.title}</a> by ${m.author},
             <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified</div>
         </div>
-      </div></ha-card>`;
+      </div></ha-card>`);
     this._wrap = this.shadowRoot.querySelector('.wrap');
     this._view = this.shadowRoot.querySelector('.view');
     this.shadowRoot.addEventListener('click', (e) => {
@@ -525,8 +620,8 @@ export class Car3dCard extends CarCard {
     $('.status').textContent = statusText(r, v);
     $('.when').textContent = v.updated ? `Updated ${ago(v.updated)}` : '';
     this._gauges(this.car.gauges?.(r, v) ?? [{ key: 'soc', name: 'Battery', level: v.soc, low: v.soc < this.car.low, limit: v.target }]);
-    $('.stats').innerHTML = this.car.stats(r, v).filter(Boolean)
-      .map(([key, value, label]) => `<button data-key="${key}"><span class="v">${esc(value)}</span><span class="l">${esc(label)}</span></button>`).join('');
+    $('.stats').innerHTML = html`${this.car.stats(r, v).filter(Boolean)
+      .map(([key, value, label]) => html`<button data-key="${key}"><span class="v">${value}</span><span class="l">${label}</span></button>`)}`;
     const unit = this._config.tyre_unit ?? 'psi';
     for (const k of Object.keys(TYRES)) {
       const el = this.shadowRoot.querySelector(`.tyre[data-key=${k}]`);
@@ -555,8 +650,8 @@ export class Car3dCard extends CarCard {
     const kinds = list.map((g) => g.key).join();
     if (box.dataset.kinds !== kinds) {
       box.dataset.kinds = kinds;
-      box.innerHTML = list.map((g) => `<button class="gauge" data-key="${g.key}">${list.length > 1 ? `<ha-icon icon="${g.icon}"></ha-icon>` : ''}
-        <span class="bar"><div class="fill ${g.kind ?? ''}"></div><div class="limit" hidden></div></span></button>`).join('');
+      box.innerHTML = html`${list.map((g) => html`<button class="gauge" data-key="${g.key}">${list.length > 1 && html`<ha-icon icon="${g.icon}"></ha-icon>`}
+        <span class="bar"><div class="fill ${g.kind}"></div><div class="limit" hidden></div></span></button>`)}`;
     }
     list.forEach((g, i) => {
       const el = box.children[i];
@@ -874,7 +969,7 @@ export class Car3dCard extends CarCard {
   }
 
   _showFallback(error) {
-    console.warn(`${this.localName}: no 3D view.`, error);
+    console.warn('Car card: no 3D view.', this.localName, error);
     this._failed = true;
     const el = document.createElement('div');
     el.className = 'fallback';
@@ -1030,20 +1125,22 @@ const CSS_TILES = `${BASE_CSS}
 `;
 
 export class CarStatusCard extends CarCard {
+  static fields = ['units', 'price', 'price_entity', 'road_factor'];
+
   getCardSize() { return 2; }
   getGridOptions() { return { columns: 'full', rows: 'auto', min_columns: 6 }; }
 
   _build() {
-    this.shadowRoot.innerHTML = `<style>${CSS_TILES}</style><ha-card><div class="tiles"></div></ha-card>`;
+    this._frame(CSS_TILES, html`<ha-card><div class="tiles"></div></ha-card>`);
     this.shadowRoot.addEventListener('click', (e) => this._more(e.target.closest('.tile')?.dataset.entity));
   }
 
   _render(r, v) {
     const tiles = [v.out && this._wayHome(r, v), ...this.car.tiles(r, v)].filter(Boolean);
     if (!tiles.length) tiles.push({ icon: 'mdi:car-off', title: 'No readings yet', sub: statusText(r, v) });
-    this.shadowRoot.querySelector('.tiles').innerHTML = tiles.map((t) => `
-      <button class="tile ${t.tone ?? ''}" data-entity="${esc(t.entity ?? '')}"><ha-icon icon="${t.icon}"></ha-icon>
-        <span><span class="t">${esc(t.title)}</span><span class="s">${esc(t.sub)}</span></span></button>`).join('');
+    this.shadowRoot.querySelector('.tiles').innerHTML = html`${tiles.map((t) => html`
+      <button class="tile ${t.tone}" data-entity="${t.entity}"><ha-icon icon="${t.icon}"></ha-icon>
+        <span><span class="t">${t.title}</span><span class="s">${t.sub}</span></span></button>`)}`;
   }
 
   _wayHome(r, v) {
@@ -1089,18 +1186,20 @@ const CSS_TRIPS = `${BASE_CSS}
 `;
 
 export class CarTripsCard extends CarCard {
+  static fields = ['units', 'price', 'price_entity', 'show'];
+
   _period = 'month';
 
   getCardSize() { return 6; }
   getGridOptions() { return { columns: 'full', rows: 'auto', min_columns: 6 }; }
 
   _build() {
-    this.shadowRoot.innerHTML = `<style>${CSS_TRIPS}</style><ha-card><div class="wrap"><div class="cols">
+    this._frame(CSS_TRIPS, html`<ha-card><div class="wrap"><div class="cols">
       <div><div class="top"><h3></h3><div class="switch">
         <button data-period="week">Weeks</button><button data-period="month">Months</button></div></div>
         <div class="nums"></div><div class="bars"></div></div>
       <div><div class="top"><h3>${this.car.listTitle}</h3></div><div class="list"></div></div>
-    </div></div></ha-card>`;
+    </div></div></ha-card>`);
     this.shadowRoot.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -1163,35 +1262,37 @@ export class CarTripsCard extends CarCard {
     const p = all[at];
     if (!p) {
       $('h3').textContent = 'Distance';
-      $('.nums').innerHTML = `<span class="note">${esc(this._error ? `Couldn't load history: ${this._error}` : 'No history yet. It builds up from the odometer.')}</span>`;
-      $('.bars').innerHTML = '';
+      $('.nums').innerHTML = html`<span class="note">${this._error ? `Couldn't load history: ${this._error}` : 'No history yet. It builds up from the odometer.'}</span>`;
+      $('.bars').replaceChildren();
       return;
     }
     const d = new Date(p.start);
     const month = this._period === 'month';
+    // Home Assistant groups by its own clock, which may not be this browser's.
+    const { time_zone: timeZone } = this._hass.config ?? {};
     $('h3').textContent = at === all.length - 1 ? `This ${this._period}`
-      : month ? d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
-        : `Week of ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
-    $('.nums').innerHTML = [...this.car.period(r, p), p.gap && ['+', 'Includes a gap in the data']].filter(Boolean)
-      .map(([n, l]) => `<div><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join('');
+      : month ? d.toLocaleDateString(undefined, { timeZone, month: 'long', year: 'numeric' })
+        : `Week of ${d.toLocaleDateString(undefined, { timeZone, day: 'numeric', month: 'short' })}`;
+    $('.nums').innerHTML = html`${[...this.car.period(r, p), p.gap && ['+', 'Includes a gap in the data']].filter(Boolean)
+      .map(([n, l]) => html`<div><div class="n">${n}</div><div class="l">${l}</div></div>`)}`;
     const top = Math.max(1, ...all.map((x) => x.distance ?? 0));
-    $('.bars').innerHTML = all.map((x, i) => {
+    $('.bars').innerHTML = html`${all.map((x, i) => {
       const t = new Date(x.start);
-      const label = month ? t.toLocaleDateString(undefined, { month: 'narrow' }) : t.getDate();
-      const full = month ? t.toLocaleDateString(undefined, { month: 'long' }) : `week of ${t.toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}`;
-      return `<button data-bar="${i}" aria-pressed="${i === at}" aria-label="${full}: ${r.dist(x.distance ?? 0)}">
+      const label = month ? t.toLocaleDateString(undefined, { timeZone, month: 'narrow' }) : t.toLocaleDateString('en-GB', { timeZone, day: 'numeric' });
+      const full = month ? t.toLocaleDateString(undefined, { timeZone, month: 'long' }) : `week of ${t.toLocaleDateString(undefined, { timeZone, day: 'numeric', month: 'long' })}`;
+      return html`<button data-bar="${i}" aria-pressed="${i === at}" aria-label="${full}: ${r.dist(x.distance ?? 0)}">
         <span class="b" style="height:${((x.distance ?? 0) / top) * 100}%"></span>${label}</button>`;
-    }).join('');
+    })}`;
   }
 
   _list() {
     const rows = this.car.list(this._reader);
     const few = this._config.show ?? 4;
     const shown = this._all ? rows : rows.slice(0, few);
-    this.shadowRoot.querySelector('.list').innerHTML = shown.map(([a, b, c, d]) => `<div class="row">
-      <div><b>${esc(a)}</b><span class="l">${esc(b)}</span></div><div><b>${esc(c)}</b><span class="l">${esc(d)}</span></div></div>`).join('')
-      + (rows.length > few ? `<button class="all">${this._all ? 'Show fewer' : `Show all ${rows.length}`}</button>` : '')
-      + (rows.length ? '' : '<div class="note">Nothing yet.</div>');
+    this.shadowRoot.querySelector('.list').innerHTML = html`${shown.map(([a, b, c, d]) => html`<div class="row">
+      <div><b>${a}</b><span class="l">${b}</span></div><div><b>${c}</b><span class="l">${d}</span></div></div>`)}
+      ${rows.length > few && html`<button class="all">${this._all ? 'Show fewer' : `Show all ${rows.length}`}</button>`}
+      ${!rows.length && html`<div class="note">Nothing yet.</div>`}`;
   }
 }
 

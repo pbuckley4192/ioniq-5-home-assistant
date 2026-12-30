@@ -23,6 +23,8 @@ The model is a low-poly Ioniq 5, so the card is small and quick to load.
 
 ## Install
 
+With [HACS](https://hacs.xyz): ⋮ → *Custom repositories*, add `https://github.com/pbuckley4192/ioniq-5-home-assistant` as type **Dashboard**, then download it and go to step 3. Or by hand:
+
 1. Copy `dist/ioniq-5-cards.js` to `/config/www/`.
 2. Go to *Settings* → *Dashboards* → ⋮ → *Resources* and add `/local/ioniq-5-cards.js?v=1` as a **JavaScript module**. If you can't see Resources, turn on Advanced mode in your user profile.
 3. Add the cards. [`example-view.yaml`](example-view.yaml) is a whole page, or use a **Manual** card:
@@ -31,17 +33,21 @@ The model is a low-poly Ioniq 5, so the card is small and quick to load.
 type: custom:ioniq-5-3d-card
 ```
 
-When you update the file, raise the number after `?v=` so browsers load the new one. If the repo is public, it also works as a HACS custom repository (type: Dashboard).
+When you update the file, raise the number after `?v=` so browsers load the new one.
 
 ## Options
 
-All are optional and work on all three cards unless noted.
+The cards find your car on their own, whatever its entities are called. If one can't, or finds the wrong car, edit the card and pick yours under **Your car**. You can also choose any sensor by hand under **Choose sensors one by one**.
+
+Everything is optional, and works on all three cards unless noted.
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| `prefix` | `ioniq_5` | The start of your car's entity names. An area in front, as in `sensor.driveway_ioniq_5_…`, is found on its own |
-| `charger` | `car_charger` | The start of your zappi's entity names, or `false` for none |
-| `price` | from the Energy dashboard | What you pay per kWh, such as `0.18`, or a sensor. By default it's the grid price set in Home Assistant's Energy dashboard. `false` hides costs |
+| `device` | found on its own | Your car, as a device from the Kia Uvo / Hyundai Bluelink integration. Pick it if you have two, or if the card finds the wrong one |
+| `charger` | `true` | `false` hides the zappi |
+| `charger_device` | found on its own | Your zappi, as a device from the myenergi integration |
+| `price` | from the Energy dashboard | What you pay per kWh, such as `0.18`. By default it's the grid price set in Home Assistant's Energy dashboard. `false` hides costs |
+| `price_entity` | none | A sensor with the price per kWh, if it isn't in your Energy dashboard |
 | `units` | `km` | Or `mi` |
 | `currency` | from Home Assistant | Such as `€` |
 | `color` | `cyber grey` | Also `gravity`, `teal`, `lucid`, `black`, `white`, `shooting`, `olive`, `silver`, `green`, `copper`, or a hex colour such as `"#22456b"` |
@@ -49,7 +55,8 @@ All are optional and work on all three cards unless noted.
 | `tyre_unit` | `psi` | Or `bar` |
 | `show` | `4` | Rows in the list before "Show all". Distance card |
 | `road_factor` | `1.3` | Guesses the road distance home from the straight line. Status card |
-| `entities` | none | Use other sensors, such as `entities: {soc: sensor.other}`. The names are in [`src/car.js`](src/car.js) |
+| `entities` | none | Use other sensors for some readings, such as `entities: {soc: sensor.other}`. The form lists them all, and the names are in [`src/car.js`](src/car.js) |
+| `prefix` | none | YAML only. Finds the car by the start of its entity names, such as `ioniq_5`, instead of by device |
 
 ## Good to know
 
@@ -62,9 +69,14 @@ All are optional and work on all three cards unless noted.
 ## Build it yourself
 
 ```
-npm install
+npm ci
+npm test
 npm run build
 ```
+
+`scripts/scan.sh` checks the whole repo for secrets, unsafe code and vulnerable packages, and that `dist/` is exactly what the source builds. It needs only Docker. To run it before every push, use `git config core.hooksPath .githooks`. There are no GitHub Actions here, so nothing else runs it.
+
+[Renovate](https://docs.renovatebot.com) settings are in `renovate.json`. Updates wait until a release is a week old, except security fixes. It can't rebuild `dist/`, so do that before merging one.
 
 `src/core.js` is the same file here and in [bmw-330e-home-assistant](https://github.com/pbuckley4192/bmw-330e-home-assistant). Change both together. Everything about this car is in `src/car.js`.
 

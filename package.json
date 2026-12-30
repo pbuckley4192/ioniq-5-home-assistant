@@ -1,15 +1,20 @@
 {
   "name": "ioniq-5-cards",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "description": "Home Assistant cards for the Hyundai Ioniq 5",
   "license": "MIT AND CC-BY-4.0",
   "scripts": {
-    "build": "esbuild src/car.js --bundle --minify --format=esm --legal-comments=eof --loader:.glb=binary --outfile=dist/ioniq-5-cards.js \"--banner:js=/*! ioniq-5-cards, MIT. 3D view adapted from smart-eq-home-assistant, MIT, (c) 2026 Jack Clark. Includes: 3D model Hyundai Ioniq 5 - Lowpoly (https://sketchfab.com/3d-models/hyundai-ioniq-5-lowpoly-675e78311e8440d88714bd212cb7a8fb) by andikapratamaw, CC BY 4.0 (http://creativecommons.org/licenses/by/4.0/), modified; three.js, MIT, (c) 2010-2026 three.js authors; meshoptimizer decoder, MIT, (c) 2016-2025 Arseny Kapoulkine. */\""
+    "build": "esbuild src/car.js --bundle --minify --format=esm --legal-comments=eof --loader:.glb=binary --outfile=dist/ioniq-5-cards.js \"--banner:js=/*! ioniq-5-cards, MIT. 3D view adapted from smart-eq-home-assistant, MIT, (c) 2026 Jack Clark. Includes: 3D model Hyundai Ioniq 5 - Lowpoly (https://sketchfab.com/3d-models/hyundai-ioniq-5-lowpoly-675e78311e8440d88714bd212cb7a8fb) by andikapratamaw, CC BY 4.0 (http://creativecommons.org/licenses/by/4.0/), modified; three.js, MIT, (c) 2010-2026 three.js authors; meshoptimizer decoder, MIT, (c) 2016-2025 Arseny Kapoulkine. */\"",
+    "test": "node --test"
   },
   "devDependencies": {
-    "esbuild": "^0.25.0",
-    "three": "^0.183.0"
+    "@eslint/js": "^10.0.1",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "eslint-plugin-no-unsanitized": "^4.1.5",
+    "globals": "^17.15.1",
+    "three": "^0.188.0"
   }
 }

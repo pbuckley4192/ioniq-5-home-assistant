@@ -1,0 +1,21 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":dependencyDashboard", ":semanticCommitsDisabled"],
+  "schedule": ["* 0-6 1 * *"],
+  "vulnerabilityAlerts": { "enabled": true, "schedule": ["at any time"], "minimumReleaseAge": null },
+  "osvVulnerabilityAlerts": true,
+  "prBodyNotes": ["Before merging: `npm ci && npm run build`, commit `dist/`, then `scripts/scan.sh`."],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The scanners pinned in scripts/scan.sh",
+      "managerFilePatterns": ["/^scripts/scan\\.sh$/"],
+      "matchStrings": ["(?:^|\\n)[A-Z]+=(?<depName>[^\\s:@]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]+)"],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    { "description": "Give a bad release time to be caught", "matchPackageNames": ["*"], "minimumReleaseAge": "7 days" },
+    { "description": "Compromised releases, GHSA-69fq-xp46-6x23", "matchPackageNames": ["aquasec/trivy"], "allowedVersions": "!/^0\\.69\\.[456]$/", "minimumReleaseAge": "7 days" }
+  ]
+}
