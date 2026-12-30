@@ -93,10 +93,18 @@ export class Reader {
     return t !== undefined && Date.now() - t > days * DAY ? undefined : this.num(key);
   }
 
-  price() {
+  // The card's own setting, or else the grid price from the Energy dashboard.
+  get priceSource() {
     const { price } = this.config;
-    if (price === undefined || price === '') return undefined;
-    const n = parseFloat(Number.isFinite(+price) ? price : this.hass.states[price]?.state);
+    return price === undefined || price === null || price === '' ? energy.price : price;
+  }
+
+  price() {
+    const price = this.priceSource;
+    if (price === undefined || price === false) return undefined;
+    if (Number.isFinite(+price)) return +price;
+    const s = this.hass.states[price];
+    const n = parseFloat(s?.state) * ({ MWh: 0.001, Wh: 1000 }[s?.attributes.unit_of_measurement?.split('/')[1]] ?? 1);
     return Number.isFinite(n) ? n : undefined;
   }
 
@@ -204,6 +212,21 @@ function statusText(r, v) {
 }
 
 // ---- shared card plumbing ----
+// What the Energy dashboard says grid electricity costs: a number, or a sensor's id.
+// Asked for once for all the cards, and again every half hour in case it changes.
+const energy = { at: 0, price: undefined, asked: undefined };
+function askEnergyPrice(hass) {
+  if (Date.now() - energy.at > 1800000) {
+    energy.at = Date.now();
+    energy.asked = hass.callWS({ type: 'energy/get_prefs' }).then((prefs) => {
+      // Older versions of Home Assistant keep the price one level down, in flow_from.
+      const grid = (prefs.energy_sources ?? []).filter((s) => s.type === 'grid').flatMap((s) => s.flow_from ?? [s]);
+      energy.price = grid.map((g) => g.entity_energy_price ?? g.number_energy_price).find((x) => x !== undefined && x !== null);
+    }).catch(() => {}); // no Energy dashboard: costs stay hidden
+  }
+  return energy.asked;
+}
+
 const BASE_CSS = `
   :host{display:block}
   ha-card{overflow:hidden;color:var(--primary-text-color)}
@@ -225,7 +248,7 @@ class CarCard extends HTMLElement {
         { name: 'color', selector: { text: {} } },
       ],
       computeLabel: (s) => ({
-        prefix: 'Car prefix', charger: 'Zappi prefix', price: 'Price per kWh, or a sensor', units: 'Units', color: 'Paint (3D card)',
+        prefix: 'Car prefix', charger: 'Zappi prefix', price: 'Price per kWh, or a sensor (blank: from the Energy dashboard)', units: 'Units', color: 'Paint (3D card)',
       }[s.name]),
     };
   }
@@ -253,10 +276,16 @@ class CarCard extends HTMLElement {
     if (!this._hass || !this._config) return;
     const r = this._reader.update(this._hass, this._config);
     r.view();
-    const { price } = this._config;
+    const asked = askEnergyPrice(this._hass);
+    if (asked !== this._asked) {
+      this._asked = asked;
+      asked.then(() => this._refresh());
+    }
+    const price = r.priceSource;
     const ids = [...r.found.values(), `sensor.${this._config.charger ?? 'car_charger'}_plug_status`,
       `sensor.${this._config.charger ?? 'car_charger'}_charge_added_session`, typeof price === 'string' ? price : undefined];
     const now = ids.map((id) => this._hass.states[id]);
+    now.push(price);
     now.push(Math.floor(Date.now() / 60000)); // keeps "5 min ago" right
     if (this._seen?.length === now.length && now.every((s, i) => s === this._seen[i])) return;
     this._seen = now;

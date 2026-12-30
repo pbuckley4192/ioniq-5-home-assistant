@@ -39,7 +39,7 @@ All are optional and work on all three cards unless noted.
 | --- | --- | --- |
 | `prefix` | `ioniq_5` | The start of your car's entity names. An area in front, as in `sensor.driveway_ioniq_5_…`, is found on its own |
 | `charger` | `car_charger` | The start of your zappi's entity names, or `false` for none |
-| `price` | none | What you pay per kWh, such as `0.18`, or a sensor. Costs are hidden without it |
+| `price` | from the Energy dashboard | What you pay per kWh, such as `0.18`, or a sensor. By default it's the grid price set in Home Assistant's Energy dashboard. `false` hides costs |
 | `units` | `km` | Or `mi` |
 | `currency` | from Home Assistant | Such as `€` |
 | `color` | `cyber grey` | Also `gravity`, `teal`, `lucid`, `black`, `white`, `shooting`, `olive`, `silver`, `green`, `copper`, or a hex colour such as `"#22456b"` |
