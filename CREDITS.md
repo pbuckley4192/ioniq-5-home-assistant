@@ -4,12 +4,14 @@
 
 | Work | By | Licence | Changes |
 | --- | --- | --- | --- |
-| 3D model ["Hyundai Ioniq 5 - Lowpoly"](https://sketchfab.com/3d-models/hyundai-ioniq-5-lowpoly-675e78311e8440d88714bd212cb7a8fb) | [andikapratamaw](https://sketchfab.com/andikapratamaw) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Recoloured (the original textures are not used), doors, bonnet and tailgate cut out so they open, new wheels, and a simple cabin and engine bay added |
+| 3D model ["Hyundai Ioniq 5 - Lowpoly"](https://sketchfab.com/3d-models/hyundai-ioniq-5-lowpoly-675e78311e8440d88714bd212cb7a8fb) | [andikapratamaw](https://sketchfab.com/andikapratamaw) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Recoloured (the original textures are not used), doors, bonnet and tailgate cut out so they open, a charge flap and socket added, new wheels, and a simple cabin and engine bay added |
 | [smart-eq-home-assistant](https://github.com/jackclark/smart-eq-home-assistant) | Jack Clark | MIT | The 3D view in `src/core.js` is adapted from its 3D card, and the layout follows its cards |
 | [three.js](https://github.com/mrdoob/three.js) | three.js authors | MIT | None |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) decoder | Arseny Kapoulkine | MIT | None |
 
 The model file came from an unmodified Sketchfab export with its licence details inside, from [a public GitHub repo](https://github.com/DervinCanta/dasdasd). The licence was checked against the model's Sketchfab page in December 2026.
+
+The zappi in the 3D view was modelled from scratch in code, using the pictures and dimensions in its manual. zappi and myenergi are trademarks of myenergi Ltd, which has nothing to do with this project.
 
 ## Works with
 

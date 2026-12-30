@@ -6,9 +6,11 @@ A Home Assistant dashboard for a Hyundai Ioniq 5, built on the sensors from the 
 
 | Card | What it shows |
 | --- | --- |
-| `ioniq-5-3d-card` | The car in 3D: spin it, zoom, double-tap to reset. All four doors, the bonnet and the boot open when the real ones do. Shows charging, battery, range and where the car is |
+| `ioniq-5-3d-card` | The car in 3D: spin it, zoom, double-tap to reset. All four doors, the bonnet and the boot open when the real ones do, and so does the charge flap. Shows charging, battery, range and where the car is |
 | `ioniq-5-status-card` | What it takes to reach your charge limit, climate, efficiency over the last 30 days, and the 12V battery. Low tyres, warning lights and failed bulbs appear only when there is one |
 | `ioniq-5-trips-card` | Distance by week and month from the odometer, energy used and efficiency, and your latest days of driving |
+
+If you have a zappi, it stands beside the car whenever the car is home. Its cable runs to the charge port when this car is plugged in, and is looped round the unit when nothing is. Its display shows the real status, mode, power and energy. The bolt is green while charging, blue when connected, red for a fault and grey otherwise, which is this card's scheme and may not match your zappi's own light. Any other charger is drawn as a plain post.
 
 Tap a number or tile to open that sensor. The cards only read; nothing here sends a command to the car.
 
@@ -43,6 +45,7 @@ All are optional and work on all three cards unless noted.
 | `units` | `km` | Or `mi` |
 | `currency` | from Home Assistant | Such as `€` |
 | `color` | `cyber grey` | Also `gravity`, `teal`, `lucid`, `black`, `white`, `shooting`, `olive`, `silver`, `green`, `copper`, or a hex colour such as `"#22456b"` |
+| `charger_color` | `white` | The zappi in the 3D view: `white` or `black` |
 | `tyre_unit` | `psi` | Or `bar` |
 | `show` | `4` | Rows in the list before "Show all". Distance card |
 | `road_factor` | `1.3` | Guesses the road distance home from the straight line. Status card |

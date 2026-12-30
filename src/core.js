@@ -3,9 +3,10 @@
 // https://github.com/jackclark/smart-eq-home-assistant
 // This file is the same in both repos. Everything about one car lives in car.js.
 import {
-  ACESFilmicToneMapping, Box3, BoxGeometry, BufferGeometry, CanvasTexture, CatmullRomCurve3, CylinderGeometry, DirectionalLight,
-  DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, PMREMGenerator,
-  RepeatWrapping, Scene, Sprite, SpriteMaterial, TubeGeometry, Vector3, WebGLRenderer,
+  ACESFilmicToneMapping, Box3, BoxGeometry, BufferGeometry, CanvasTexture, CatmullRomCurve3, CylinderGeometry,
+  DirectionalLight, DoubleSide, ExtrudeGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  PerspectiveCamera, PlaneGeometry, PMREMGenerator, RepeatWrapping, Scene, Shape, ShapeGeometry, SphereGeometry,
+  Sprite, SpriteMaterial, SRGBColorSpace, TubeGeometry, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -137,7 +138,13 @@ export class Reader {
     }
     const load = this.hass.states[this.found.get('zappi')];
     const w = parseFloat(load?.state);
+    if (!this.found.has('zappi_mode')) {
+      this.found.set('zappi_mode', Object.keys(this.hass.states)
+        .find((e) => e.startsWith(`select.${name}_`) && e.endsWith('_charge_mode')));
+    }
     return {
+      text: plug.state,
+      mode: this.hass.states[this.found.get('zappi_mode')]?.state,
       since: Date.parse(plug.last_changed),
       plugged: plug.state !== 'EV Disconnected',
       charging: plug.state === 'Charging',
@@ -162,14 +169,18 @@ export class Reader {
       // it's on another charger, such as a 3-pin lead.
       Object.assign(v, { plugged: false, charging: false });
     }
-    v.open = Object.entries(v.panels).filter(([, open]) => open).map(([k]) => k);
+    // What to draw beside the car: the zappi whenever the car is home, or a plain post for any other charger.
+    v.zappi = v.out ? undefined : this.zappi();
+    v.lead = !v.plugged ? undefined : v.zappi?.plugged ? 'zappi' : 'post';
+    // An open charge flap is only news when nothing is plugged into it.
+    v.open = Object.entries(v.panels).filter(([k, open]) => open && !(k === 'port' && v.plugged)).map(([k]) => k);
     return v;
   }
 }
 
 const PANEL_NAMES = {
   door_fl: 'front left door', door_fr: 'front right door', door_rl: 'rear left door', door_rr: 'rear right door',
-  bonnet: 'bonnet', boot: 'boot',
+  bonnet: 'bonnet', boot: 'boot', port: 'charge flap',
 };
 
 export function ago(t) {
@@ -246,9 +257,10 @@ class CarCard extends HTMLElement {
         { name: 'price', selector: { text: {} } },
         { name: 'units', selector: { select: { mode: 'dropdown', options: ['km', 'mi'] } } },
         { name: 'color', selector: { text: {} } },
+        { name: 'charger_color', selector: { select: { mode: 'dropdown', options: ['white', 'black'] } } },
       ],
       computeLabel: (s) => ({
-        prefix: 'Car prefix', charger: 'Zappi prefix', price: 'Price per kWh, or a sensor (blank: from the Energy dashboard)', units: 'Units', color: 'Paint (3D card)',
+        prefix: 'Car prefix', charger: 'Zappi prefix', price: 'Price per kWh, or a sensor (blank: from the Energy dashboard)', units: 'Units', color: 'Paint (3D card)', charger_color: 'Zappi colour (3D card)',
       }[s.name]),
     };
   }
@@ -309,7 +321,7 @@ const LOOKS = { // colour, metalness, roughness
   glass: ['#0a0d11', 0.2, 0.08], roof: ['#15181c', 0.7, 0.3], red: ['#a3121a', 0.2, 0.25], chrome: ['#c9ced6', 1, 0.2],
   alloy: ['#a9afb8', 0.95, 0.32], tyre: ['#131416', 0, 0.9], black: ['#121417', 0.3, 0.55], mirror: ['#aab4c0', 1, 0.05],
   logo: ['#dfe5ee', 0.6, 0.3], seat: ['#1a1c20', 0, 0.8], cabin: ['#0e1013', 0, 0.9], lamp: ['#dfe6f0', 0.4, 0.2],
-  lens: ['#10141a', 0.3, 0.1], satin: ['#565c64', 0.8, 0.45],
+  lens: ['#10141a', 0.3, 0.1], satin: ['#565c64', 0.8, 0.45], well: ['#1d2024', 0.1, 0.7],
 };
 
 const CSS_3D = `${BASE_CSS}
@@ -326,8 +338,11 @@ const CSS_3D = `${BASE_CSS}
   .charging .status{color:var(--success-color,#34a853)}
   .warn .status{color:var(--warning-color,#ffa600)}
   .info{padding:4px 16px 12px}
-  .bar{position:relative;height:8px;border-radius:4px;background:var(--divider-color,rgba(127,127,127,.3))}
+  .gauge{display:flex;align-items:center;gap:8px;width:100%;padding:3px 0}
+  .gauge ha-icon{--mdc-icon-size:18px;color:var(--secondary-text-color)}
+  .bar{flex:1;position:relative;height:8px;border-radius:4px;background:var(--divider-color,rgba(127,127,127,.3))}
   .fill{height:100%;border-radius:4px;background:var(--success-color,#34a853);transition:width .6s}
+  .fill.fuel{background:var(--amber-color,#ffa000)}
   .fill.low{background:var(--error-color,#db4437)}
   .limit{position:absolute;top:-3px;width:2px;height:14px;border-radius:1px;background:var(--primary-text-color);opacity:.7}
   .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));gap:8px;margin-top:10px}
@@ -338,6 +353,141 @@ const CSS_3D = `${BASE_CSS}
   .credit a{color:inherit}
   @media (prefers-reduced-motion:reduce){.fill{transition:none}}
 `;
+
+// A Type 2 plug, facing -z with its pins at the origin. The handle drops away from the car.
+function makePlug() {
+  const plug = new Group();
+  const rubber = new MeshStandardMaterial({ color: '#17191c', roughness: 0.6 });
+  const grip = new MeshStandardMaterial({ color: '#2c3036', roughness: 0.45 });
+  const nose = new Mesh(new CylinderGeometry(0.029, 0.029, 0.07, 28), rubber);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.z = 0.025;
+  const collar = new Mesh(new CylinderGeometry(0.036, 0.033, 0.035, 28), grip);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.z = 0.075;
+  const curve = new CatmullRomCurve3([[0, 0, 0.08], [0, -0.004, 0.115], [0, -0.035, 0.15], [0, -0.1, 0.17]].map((p) => new Vector3(...p)));
+  const handle = new Mesh(new TubeGeometry(curve, 24, 0.024, 16), grip);
+  const cap = new Mesh(new SphereGeometry(0.024, 16, 10), grip);
+  cap.position.set(0, -0.1, 0.17);
+  plug.add(nose, collar, handle, cap);
+  plug.userData.rubber = rubber;
+  return plug;
+}
+
+// A myenergi zappi v2.1, tethered, 282 x 439 x 122 mm, drawn from the pictures in its manual. Faces +z.
+function makeZappi() {
+  const stand = new Group();
+  const unit = new Group();
+  unit.position.set(0, 1.16, 0.09);
+  stand.add(unit);
+  const shell = new MeshStandardMaterial({ color: '#eceeee', roughness: 0.38 });
+  const trim = new MeshStandardMaterial({ color: '#7f858c', roughness: 0.5 });
+  const panel = new MeshStandardMaterial({ color: '#8f959c', roughness: 0.42, metalness: 0.15 });
+  const dark = new MeshStandardMaterial({ color: '#1f2226', roughness: 0.6 });
+  const metal = new MeshStandardMaterial({ color: '#565c64', roughness: 0.4, metalness: 0.8 });
+  const add = (geometry, material, x, y, z, to = unit) => {
+    const m = new Mesh(geometry, material);
+    m.position.set(x, y, z);
+    to.add(m);
+    return m;
+  };
+  // Round at the top, waisted a little, and coming to a blunt point at the bottom.
+  const outline = (w, top, hip, foot) => {
+    const o = new Shape();
+    const shoulder = top - w;
+    o.moveTo(w, shoulder);
+    o.absarc(0, shoulder, w, 0, Math.PI, false);
+    o.quadraticCurveTo(-w * 0.94, (shoulder + hip) / 2, -w * 0.98, hip);
+    o.lineTo(-w * 0.2, foot);
+    o.quadraticCurveTo(0, foot - 0.006, w * 0.2, foot);
+    o.lineTo(w * 0.98, hip);
+    o.quadraticCurveTo(w * 0.94, (shoulder + hip) / 2, w, shoulder);
+    return o;
+  };
+  const slab = (shape, depth, bevel) => new ExtrudeGeometry(shape, {
+    depth, curveSegments: 32, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelOffset: -bevel, bevelSegments: 5,
+  });
+  add(slab(outline(0.141, 0.2195, -0.155, -0.213), 0.05, 0), trim, 0, 0, -0.061);
+  add(slab(outline(0.137, 0.2155, -0.152, -0.209), 0.034, 0.02), shell, 0, 0, -0.024);
+  // The grey face, with the display, four buttons and the bolt that lights up.
+  const face = new Shape();
+  face.moveTo(0.075, 0.085);
+  face.absarc(0, 0.085, 0.075, 0, Math.PI, false);
+  face.lineTo(-0.068, -0.09);
+  face.quadraticCurveTo(-0.066, -0.115, -0.04, -0.115);
+  face.lineTo(0.04, -0.115);
+  face.quadraticCurveTo(0.066, -0.115, 0.068, -0.09);
+  add(slab(face, 0.006, 0.004), panel, 0, 0, 0.022);
+  add(new BoxGeometry(0.078, 0.046, 0.004), dark, 0, 0.098, 0.036);
+  const c = document.createElement('canvas');
+  c.width = 288;
+  c.height = 160;
+  const screen = new CanvasTexture(c);
+  screen.colorSpace = SRGBColorSpace;
+  add(new PlaneGeometry(0.07, 0.039), new MeshBasicMaterial({ map: screen, toneMapped: false }), 0, 0.098, 0.0385);
+  const pale = new MeshStandardMaterial({ color: '#e9ecef', roughness: 0.4 });
+  for (const x of [-0.033, -0.011, 0.011, 0.033]) add(new CylinderGeometry(0.0082, 0.0082, 0.005, 20), pale, x, 0.055, 0.035).rotation.x = Math.PI / 2;
+  const bolt = new MeshBasicMaterial({ color: '#c4ccd4', toneMapped: false });
+  const zig = new Shape([[0.006, 0.019], [-0.014, -0.003], [-0.002, -0.003], [-0.006, -0.019], [0.014, 0.003], [0.002, 0.003]].map((p) => new Vector2(...p)));
+  add(new ShapeGeometry(zig), bolt, 0, 0.018, 0.0335);
+  // The name runs up the right-hand side.
+  const t = document.createElement('canvas');
+  t.width = 256;
+  t.height = 96;
+  const pen = t.getContext('2d');
+  pen.fillStyle = '#fff';
+  pen.font = '300 84px "Century Gothic", "Avenir Next", Futura, sans-serif';
+  pen.textAlign = 'center';
+  pen.textBaseline = 'middle';
+  pen.fillText('zappi', 128, 40, 240);
+  const word = new MeshBasicMaterial({ map: new CanvasTexture(t), transparent: true, depthWrite: false });
+  add(new PlaneGeometry(0.1, 0.0375), word, 0.098, -0.07, 0.0305).rotation.z = Math.PI / 2;
+  // Holster
+  add(new CylinderGeometry(0.047, 0.055, 0.03, 36), panel, 0, -0.062, 0.043).rotation.x = Math.PI / 2;
+  add(new CylinderGeometry(0.034, 0.034, 0.004, 28), dark, 0, -0.062, 0.0575).rotation.x = Math.PI / 2;
+  add(new CylinderGeometry(0.016, 0.02, 0.05, 16), dark, -0.05, -0.215, -0.03);
+  // The cable when nobody's using it: looped round the unit, with the plug in its holster.
+  const stowed = new Group();
+  unit.add(stowed);
+  const plug = makePlug();
+  plug.position.set(0, -0.062, 0.03);
+  stowed.add(plug);
+  const loops = [[-0.05, -0.235, -0.03]];
+  for (let k = 0; k <= 60; k++) {
+    const a = Math.PI + 0.35 + (k / 60) * Math.PI * 5.6;
+    loops.push([0.168 * Math.sin(a), -0.04 + 0.275 * Math.cos(a) - (Math.cos(a) < 0 ? 0.012 * (k / 60) * 3 : 0), -0.045 + 0.05 * (k / 60)]);
+  }
+  loops.push([0.05, -0.36, 0.06], [0.01, -0.3, 0.17], [0, -0.2, 0.2], [0, -0.162, 0.2]);
+  stowed.add(new Mesh(new TubeGeometry(new CatmullRomCurve3(loops.map((p) => new Vector3(...p)), false, 'centripetal'), 400, 0.0115, 10), plug.userData.rubber));
+  // Post
+  add(new BoxGeometry(0.1, 1.36, 0.05), metal, 0, 0.68, 0, stand);
+  add(new BoxGeometry(0.24, 0.012, 0.2), metal, 0, 0.006, 0, stand);
+
+  let shown;
+  const write = (z) => {
+    const lines = [z.text, z.mode ?? '', z.charging && z.kw ? `${z.kw} kW` : '', z.session ? `${z.session} kWh` : ''];
+    if (lines.join() === shown) return;
+    shown = lines.join();
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#a9cdea';
+    ctx.fillRect(0, 0, 288, 160);
+    ctx.fillStyle = '#12202e';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.font = '600 34px sans-serif';
+    ctx.fillText(lines[0], 144, 34, 270);
+    ctx.fillRect(12, 60, 264, 2);
+    ctx.font = '26px sans-serif';
+    ctx.fillText(lines[1], 144, 84, 270);
+    ctx.font = '600 34px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(lines[2], 14, 128, 124);
+    ctx.textAlign = 'right';
+    ctx.fillText(lines[3], 274, 128, 130);
+    screen.needsUpdate = true;
+  };
+  return { stand, unit, shell, word, bolt, stowed, write };
+}
 
 export class Car3dCard extends CarCard {
   getCardSize() { return 7; }
@@ -353,7 +503,7 @@ export class Car3dCard extends CarCard {
         <div class="stage"><div class="view"></div>
           ${Object.keys(TYRES).map((k) => `<button class="tyre" data-key="${k}"></button>`).join('')}</div>
         <div class="info">
-          <div class="bar"><div class="fill"></div><div class="limit" hidden></div></div>
+          <div class="gauges"></div>
           <div class="stats"></div>
           <div class="credit">3D model: <a href="${m.source}" target="_blank" rel="noopener">${m.title}</a> by ${m.author},
             <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, modified</div>
@@ -374,10 +524,7 @@ export class Car3dCard extends CarCard {
     this._wrap.classList.toggle('warn', !v.charging && !v.driving && (v.open.length > 0 || v.windows > 0 || v.locked === false));
     $('.status').textContent = statusText(r, v);
     $('.when').textContent = v.updated ? `Updated ${ago(v.updated)}` : '';
-    $('.fill').style.width = `${Math.min(100, Math.max(0, v.soc ?? 0))}%`;
-    $('.fill').classList.toggle('low', v.soc < this.car.low);
-    $('.limit').hidden = !(v.target > 0 && v.target < 100);
-    $('.limit').style.left = `${v.target}%`;
+    this._gauges(this.car.gauges?.(r, v) ?? [{ key: 'soc', name: 'Battery', level: v.soc, low: v.soc < this.car.low, limit: v.target }]);
     $('.stats').innerHTML = this.car.stats(r, v).filter(Boolean)
       .map(([key, value, label]) => `<button data-key="${key}"><span class="v">${esc(value)}</span><span class="l">${esc(label)}</span></button>`).join('');
     const unit = this._config.tyre_unit ?? 'psi';
@@ -388,13 +535,38 @@ export class Car3dCard extends CarCard {
       el.textContent = n && from ? `${((n * from) / KPA[unit]).toFixed(unit === 'bar' ? 1 : 0)} ${unit}` : '';
       el.classList.toggle('alert', !!v.softTyres?.includes(k));
     }
-    const look = { ...v.panels, plugged: v.plugged, charging: v.charging, lights: v.lights, paint: this._config.color ?? v.paint };
+    const z = v.zappi;
+    const look = {
+      ...v.panels, port: v.plugged || !!v.panels.port, plugged: v.plugged, lead: v.lead, charging: v.charging, lights: v.lights,
+      paint: this._config.color ?? v.paint, shell: this._config.charger_color,
+      zappi: z && { text: z.text, plugged: z.plugged, charging: z.charging, mode: z.mode, kw: z.kw?.toFixed(1), session: z.session >= 0 ? z.session.toFixed(1) : undefined },
+    };
     const key = JSON.stringify(look);
     if (key === this._lookKey) { this._draw(); return; }
     const before = this._look;
     this._lookKey = key;
     this._look = look;
-    this._applyLook(!before || Object.keys(v.panels).some((k) => before[k] !== look[k]) || before.plugged !== look.plugged);
+    this._applyLook(!before || Object.keys(v.panels).some((k) => before[k] !== look[k]) || before.lead !== look.lead || !before.zappi !== !look.zappi);
+  }
+
+  // One bar for each thing the car runs on. With more than one, each gets an icon.
+  _gauges(list) {
+    const box = this.shadowRoot.querySelector('.gauges');
+    const kinds = list.map((g) => g.key).join();
+    if (box.dataset.kinds !== kinds) {
+      box.dataset.kinds = kinds;
+      box.innerHTML = list.map((g) => `<button class="gauge" data-key="${g.key}">${list.length > 1 ? `<ha-icon icon="${g.icon}"></ha-icon>` : ''}
+        <span class="bar"><div class="fill ${g.kind ?? ''}"></div><div class="limit" hidden></div></span></button>`).join('');
+    }
+    list.forEach((g, i) => {
+      const el = box.children[i];
+      const level = Math.min(100, Math.max(0, g.level ?? 0));
+      el.setAttribute('aria-label', `${g.name} ${g.level === undefined ? 'unknown' : `${Math.round(level)}%`}`);
+      el.querySelector('.fill').style.width = `${level}%`;
+      el.querySelector('.fill').classList.toggle('low', !!g.low);
+      el.querySelector('.limit').hidden = !(g.limit > 0 && g.limit < 100);
+      el.querySelector('.limit').style.left = `${g.limit}%`;
+    });
   }
 
   _applyLook(moved) {
@@ -402,8 +574,9 @@ export class Car3dCard extends CarCard {
     const look = this._look;
     if (!gl?.car || !look) return;
     gl.canvas.setAttribute('aria-label', `3D ${this.car.name}. Drag or use the left and right arrow keys to spin it.`);
-    gl.lead.visible = !!look.plugged;
-    gl.flow.visible = !!look.charging;
+    gl.post.visible = look.lead === 'post';
+    this._showZappi(gl.zappi, look);
+    for (const f of gl.flows) f.visible = !!look.charging;
     for (const [k, p] of Object.entries(gl.panels)) p.to = look[k] ? p.angle : 0;
     for (const h of gl.halos) h.visible = !!look.lights;
     const { lamp, red, paint } = gl.materials;
@@ -426,7 +599,7 @@ export class Car3dCard extends CarCard {
     if (l.door_fr || l.door_rr) return -SIDE_AZ;
     if (l.boot) return 2.5;
     if (l.plugged) return Math.sign(this.car.model.port[0]) * this.car.model.portAz;
-    return START_AZ;
+    return (l.zappi && this.car.model.restAz) || START_AZ;
   }
 
   _turnTo(gl, az) {
@@ -493,7 +666,8 @@ export class Car3dCard extends CarCard {
       gl.scene.add(gl.floor);
       gl.car = car;
       this._hinge(gl);
-      this._addLead(gl);
+      this._addPost(gl);
+      this._addZappi(gl);
       this._addHalos(gl);
       this._resize(gl);
       this._applyLook(false);
@@ -564,31 +738,21 @@ export class Car3dCard extends CarCard {
     return new CanvasTexture(c);
   }
 
-  // Charge lead from the car's port to a small post beside it.
-  _addLead(gl) {
+  // A Type 2 plug in the car's socket, and a cable from it through the given points.
+  _addCable(gl, group, points) {
     const [px, py, pz] = this.car.model.port;
     const s = Math.sign(px);
-    const lead = new Group();
-    const dark = new MeshStandardMaterial({ color: '#1b1e22', roughness: 0.55 });
-    const add = (geometry, material, x, y, z) => {
-      const m = new Mesh(geometry, material);
-      m.position.set(x, y, z);
-      lead.add(m);
-      return m;
-    };
-    const post = [px + s * 0.8, pz - 0.3];
-    add(new CylinderGeometry(0.05, 0.058, 0.09, 24), dark, px + s * 0.035, py, pz).rotation.z = Math.PI / 2;
-    add(new CylinderGeometry(0.032, 0.04, 0.13, 20), dark, px + s * 0.135, py - 0.02, pz).rotation.z = s * -(Math.PI / 2 + 0.3);
-    add(new BoxGeometry(0.07, 0.8, 0.07), dark, post[0], 0.4, post[1]);
-    add(new BoxGeometry(0.14, 0.36, 0.26), new MeshStandardMaterial({ color: '#2b2f35', roughness: 0.35 }), post[0], 0.9, post[1]);
-    gl.led = add(new BoxGeometry(0.008, 0.025, 0.16), new MeshBasicMaterial({ color: '#4da3ff' }), post[0] - s * 0.072, 0.98, post[1]);
+    const plug = makePlug();
+    plug.position.set(px, py, pz);
+    plug.rotation.y = s * (Math.PI / 2);
+    group.add(plug);
     const path = new CatmullRomCurve3([
-      [px + s * 0.19, py - 0.035, pz], [px + s * 0.27, py * 0.7, pz + 0.03], [px + s * 0.3, 0.2, pz + 0.1],
-      [px + s * 0.38, 0.022, pz + 0.2], [px + s * 0.6, 0.022, pz + 0.24], [px + s * 0.78, 0.022, pz + 0.06],
-      [px + s * 0.74, 0.06, pz - 0.15], [px + s * 0.74, 0.4, pz - 0.2], [post[0], 0.74, post[1] + 0.08],
-    ].map((p) => new Vector3(...p)));
-    add(new TubeGeometry(path, 140, 0.017, 10), dark, 0, 0, 0);
-    // Pulses of light that run from the post to the car while charging.
+      [px + s * 0.17, py - 0.1, pz], [px + s * 0.2, py - 0.2, pz], [px + s * 0.27, py * 0.4, pz], ...points,
+    ].map((p) => new Vector3(...p)), false, 'centripetal');
+    const length = path.getLength();
+    const steps = Math.round(length * 50);
+    group.add(new Mesh(new TubeGeometry(path, steps, 0.013, 10), plug.userData.rubber));
+    // Pulses of light that run from the charger to the car while charging.
     const c = document.createElement('canvas');
     c.width = 64;
     c.height = 1;
@@ -601,11 +765,67 @@ export class Car3dCard extends CarCard {
     ctx.fillRect(0, 0, 64, 1);
     const map = new CanvasTexture(c);
     map.wrapS = RepeatWrapping;
-    map.repeat.x = 6;
-    gl.flow = add(new TubeGeometry(path, 140, 0.024, 10),
-      new MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false }), 0, 0, 0);
-    gl.lead = lead;
-    gl.car.add(lead);
+    map.repeat.x = Math.round(length * 2.4);
+    const flow = new Mesh(new TubeGeometry(path, steps, 0.021, 10),
+      new MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false }));
+    group.add(flow);
+    (gl.flows ??= []).push(flow);
+  }
+
+  // Any charger that isn't the zappi: a plain post beside the port.
+  _addPost(gl) {
+    const [px, , pz] = this.car.model.port;
+    const s = Math.sign(px);
+    const at = [px + s * 0.8, pz - 0.3];
+    gl.post = new Group();
+    const add = (geometry, material, x, y, z) => {
+      const m = new Mesh(geometry, material);
+      m.position.set(x, y, z);
+      gl.post.add(m);
+      return m;
+    };
+    add(new BoxGeometry(0.07, 0.8, 0.07), new MeshStandardMaterial({ color: '#1b1e22', roughness: 0.55 }), at[0], 0.4, at[1]);
+    add(new BoxGeometry(0.14, 0.36, 0.26), new MeshStandardMaterial({ color: '#2b2f35', roughness: 0.35 }), at[0], 0.9, at[1]);
+    gl.led = add(new BoxGeometry(0.008, 0.025, 0.16), new MeshBasicMaterial({ color: '#4da3ff' }), at[0] - s * 0.072, 0.98, at[1]);
+    this._addCable(gl, gl.post, [
+      [px + s * 0.38, 0.018, pz + 0.2], [px + s * 0.6, 0.018, pz + 0.24], [px + s * 0.76, 0.018, pz + 0.06],
+      [px + s * 0.74, 0.1, pz - 0.15], [px + s * 0.74, 0.45, pz - 0.22], [at[0], 0.74, at[1] + 0.08],
+    ]);
+    gl.car.add(gl.post);
+  }
+
+  // The zappi on its post, at the end of the car nearest the charge port.
+  _addZappi(gl) {
+    const { at: [x, z], face, cable } = this.car.model.charger;
+    const zappi = makeZappi();
+    zappi.stand.position.set(x, 0, z);
+    zappi.stand.rotation.y = face;
+    const shade = new Mesh(new PlaneGeometry(0.75, 0.6), new MeshBasicMaterial({
+      map: this._glow([[0, 'rgba(0,0,0,.6)'], [1, 'rgba(0,0,0,0)']], 64), transparent: true, depthWrite: false, toneMapped: false,
+    }));
+    shade.rotation.x = -Math.PI / 2;
+    shade.position.y = 0.003;
+    zappi.stand.add(shade);
+    zappi.stand.updateMatrixWorld(true);
+    const out = (px, py, pz) => zappi.unit.localToWorld(new Vector3(px, py, pz)).toArray();
+    const foot = zappi.stand.localToWorld(new Vector3(-0.1, 0.018, 0.16)).toArray();
+    zappi.lead = new Group();
+    this._addCable(gl, zappi.lead, [...cable.map(([cx, cz]) => [cx, 0.018, cz]), foot, out(-0.07, -0.55, 0.05), out(-0.05, -0.3, 0), out(-0.05, -0.21, 0)]);
+    gl.car.add(zappi.stand, zappi.lead);
+    gl.zappi = zappi;
+  }
+
+  _showZappi(zappi, look) {
+    const z = look.zappi;
+    zappi.stand.visible = !!z;
+    zappi.lead.visible = look.lead === 'zappi';
+    if (!z) return;
+    zappi.stowed.visible = !z.plugged; // gone if it's in the other car
+    zappi.shell.color.set(look.shell === 'black' ? '#1b1d20' : '#eceeee');
+    zappi.word.color.set(look.shell === 'black' ? '#8b9096' : '#777c82');
+    const fault = /fault|error/i.test(z.text);
+    zappi.bolt.color.set(fault ? '#ff3b30' : z.charging ? '#34e070' : z.plugged ? '#4da3ff' : '#c4ccd4');
+    zappi.write(z);
   }
 
   _addHalos(gl) {
@@ -673,7 +893,17 @@ export class Car3dCard extends CarCard {
       const l = this._look ?? {};
       const t = Math.tan((FOV * Math.PI) / 360);
       const doors = l.door_fl || l.door_fr || l.door_rl || l.door_rr;
-      const turn = (Math.hypot(gl.size.x, gl.size.z) / 2) * (l.plugged || doors ? 1.1 : 1);
+      let turn = (Math.hypot(gl.size.x, gl.size.z) / 2) * (l.lead || doors ? 1.1 : 1);
+      gl.aim = gl.target.clone();
+      if (l.zappi) {
+        // Look at the middle of the car and the zappi together.
+        const [x, z] = this.car.model.charger.at;
+        const to = new Vector3(x - gl.target.x, 0, z - gl.target.z);
+        const reach = to.length() + 0.15;
+        turn = Math.max(turn, (reach + turn) / 2);
+        gl.aim.addScaledVector(to.normalize(), Math.max(0, reach - turn));
+        gl.aim.y -= 0.14; // its foot is the lowest thing in view
+      }
       const tall = gl.size.y * (l.boot || l.bonnet ? 0.98 : 0.82);
       gl.radius = Math.max((turn / (t * gl.camera.aspect)) * 0.94, tall / t) + turn * 0.45;
     }
@@ -768,13 +998,13 @@ export class Car3dCard extends CarCard {
       }
       const away = gl.radius / gl.zoom;
       const flat = away * Math.cos(gl.el);
-      gl.camera.position.set(flat * Math.sin(gl.az), away * Math.sin(gl.el), flat * Math.cos(gl.az)).add(gl.target);
-      gl.camera.lookAt(gl.target);
+      gl.camera.position.set(flat * Math.sin(gl.az), away * Math.sin(gl.el), flat * Math.cos(gl.az)).add(gl.aim);
+      gl.camera.lookAt(gl.aim);
       gl.camera.updateMatrixWorld();
       const charging = !!this._look?.charging;
       gl.floor.material.color.set(charging ? '#34c759' : '#000000');
       gl.floor.material.opacity = charging ? 0.8 : 0.5;
-      if (charging) gl.flow.material.map.offset.x = (performance.now() / 1400) % 1;
+      if (charging) for (const f of gl.flows) f.material.map.offset.x = (performance.now() / 1400) % 1;
       gl.led.material.color.set(charging ? '#34e070' : '#4da3ff');
       gl.renderer.render(gl.scene, gl.camera);
       this._placeTyres(gl);

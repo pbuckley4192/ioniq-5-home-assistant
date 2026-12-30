@@ -82,6 +82,7 @@ register({
     range: ['sensor', 'ev_range'],
     charging: ['binary_sensor', 'ev_battery_charge'],
     plug: ['binary_sensor', 'ev_battery_plug'],
+    port: ['binary_sensor', 'ev_charge_port'],
     power: ['sensor', 'ev_charging_power'],
     minutes: ['sensor', 'estimated_charge_duration'],
     engine: ['binary_sensor', 'engine'],
@@ -144,7 +145,7 @@ register({
       place: r.text('location'),
       locked: lock === undefined ? undefined : lock === 'locked',
       windows: [1, 2, 3, 4].filter((n) => r.on(`window_${n}`)).length,
-      panels: Object.fromEntries(['door_fl', 'door_fr', 'door_rl', 'door_rr', 'bonnet', 'boot'].map((k) => [k, r.on(k)])),
+      panels: Object.fromEntries(['door_fl', 'door_fr', 'door_rl', 'door_rr', 'bonnet', 'boot', 'port'].map((k) => [k, r.on(k)])),
       lights: r.on('headlights') || r.on('hazards'),
       softTyres: TYRE_KEYS.filter((k) => r.on(k.replace('tyre', 'soft'))),
       updated: Number.isFinite(updated) ? updated : undefined,
@@ -192,11 +193,14 @@ register({
     source: 'https://sketchfab.com/3d-models/hyundai-ioniq-5-lowpoly-675e78311e8440d88714bd212cb7a8fb',
     paintLook: [0.7, 0.34],
     // Metres: +z is the front, +x is the car's left, y = 0 is the ground.
-    port: [-0.9, 0.93, -1.62],
+    port: [-0.786, 0.949, -1.684],
     portAz: 1.45,
+    // Where the zappi stands, which way it faces, and where its cable lies on the ground, car end first.
+    charger: { at: [-1.0, -3.0], face: -1.05, cable: [[-1.25, -1.72], [-1.5, -2.1], [-1.55, -2.6]] },
     lamp: [0.66, 0.79, 2.3],
     axles: { front: 1.71, rear: -1.309 },
     hinges: {
+      port: [[-0.832, 0.998, 0], 'z', -1.7],
       door_fl: [[0.88, 0, 1.15], 'y', -1], door_fr: [[-0.88, 0, 1.15], 'y', 1],
       door_rl: [[0.9, 0, -0.02], 'y', -1], door_rr: [[-0.9, 0, -0.02], 'y', 1],
       bonnet: [[0, 1.06, 1.35], 'x', -0.75], boot: [[0, 1.53, -1.09], 'x', 1.1],
