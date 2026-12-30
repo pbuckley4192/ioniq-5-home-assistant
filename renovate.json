@@ -8,9 +8,9 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "The scanners pinned in scripts/scan.sh",
-      "managerFilePatterns": ["/^scripts/scan\\.sh$/"],
-      "matchStrings": ["(?:^|\\n)[A-Z]+=(?<depName>[^\\s:@]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]+)"],
+      "description": "Images pinned in scripts/scan.sh and the workflows",
+      "managerFilePatterns": ["/^scripts/scan\\.sh$/", "/^\\.github/workflows/.+\\.yml$/"],
+      "matchStrings": ["(?:^|\\n)(?:[A-Z]+=| +IMAGE: )(?<depName>[^\\s:@]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]+)"],
       "datasourceTemplate": "docker"
     }
   ],

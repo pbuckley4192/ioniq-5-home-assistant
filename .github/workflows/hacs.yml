@@ -16,9 +16,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      # The image behind hacs/action. Pinning hacs/action itself would still run whatever is tagged :main.
-      - uses: docker://ghcr.io/hacs/action:main@sha256:cd00fe11ceb74bd469c8511c32d37020c6bb42542d42d37a75be0878c28912a1
-        with:
-          category: plugin
-          comment: "false"
-          github_token: ${{ github.token }}
+      # This is the image that hacs/action runs. It's started by hand because pinning hacs/action would still
+      # run whatever is tagged :main, and this repo's settings refuse anything that isn't pinned.
+      - name: HACS validation
+        env:
+          IMAGE: ghcr.io/hacs/action:main@sha256:cd00fe11ceb74bd469c8511c32d37020c6bb42542d42d37a75be0878c28912a1
+          INPUT_GITHUB_TOKEN: ${{ github.token }} # can only read this repo, and expires with the job
+          REPOSITORY: ${{ github.repository }}
+          CATEGORY: plugin
+        run: docker run --rm --cap-drop ALL --security-opt no-new-privileges -e INPUT_GITHUB_TOKEN -e REPOSITORY -e CATEGORY -e GITHUB_REPOSITORY "$IMAGE"
