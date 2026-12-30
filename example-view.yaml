@@ -1,0 +1,32 @@
+# A whole car page. Paste it into a new view's YAML editor.
+title: Ioniq 5
+path: ioniq-5
+icon: mdi:car-electric
+type: sections
+max_columns: 3
+sections:
+  - type: grid
+    column_span: 3
+    cards:
+      - type: custom:ioniq-5-3d-card
+      - type: custom:ioniq-5-status-card
+      # price: 0.18   # add to the status and trips cards to show costs
+  # A map, only when the car is out
+  - type: grid
+    column_span: 3
+    visibility:
+      - condition: state
+        entity: device_tracker.ioniq_5_location
+        state_not: [home, unknown, unavailable]
+    cards:
+      - type: map
+        entities:
+          - device_tracker.ioniq_5_location
+        hours_to_show: 4
+        grid_options:
+          columns: full
+          rows: 6
+  - type: grid
+    column_span: 3
+    cards:
+      - type: custom:ioniq-5-trips-card
