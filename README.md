@@ -82,7 +82,7 @@ npm test
 npm run build
 ```
 
-`scripts/scan.sh` checks the whole repo for secrets, unsafe code and vulnerable packages, and that `dist/` is exactly what the source builds. It needs only Docker. To run it before every push, use `git config core.hooksPath .githooks`. There are no GitHub Actions here, so nothing else runs it.
+`scripts/scan.sh` checks the whole repo for secrets, unsafe code and vulnerable packages, and that `dist/` is exactly what the source builds. It needs only Docker. To run it before every push, use `git config core.hooksPath .githooks`. GitHub Actions also runs it on every pull request.
 
 [Renovate](https://docs.renovatebot.com) settings are in `renovate.json`. Updates wait until a release is a week old, except security fixes. It can't rebuild `dist/`, so do that before merging one.
 

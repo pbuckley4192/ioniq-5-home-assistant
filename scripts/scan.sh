@@ -1,7 +1,7 @@
 #!/bin/sh
 # Security and quality checks. Needs only Docker and git. Run it by hand, or before every push with:
 #   git config core.hooksPath .githooks
-# It runs here, not in GitHub Actions, which is turned off for this repo.
+# GitHub Actions runs it too, on every pull request and every push to main.
 # Every tool is pinned to an exact image, sees the repo read-only, and sends none of its contents anywhere.
 # Some download their rules, or look up package names and versions.
 #   scripts/scan.sh          everything
@@ -13,6 +13,7 @@ NODE=node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809
 TRUFFLEHOG=trufflesecurity/trufflehog:3.101.0@sha256:690ced359cf0dbb746e191ec3e418e0624aeb7af919944128137ce5220e0bdbf
 GITLEAKS=ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
 SEMGREP=semgrep/semgrep:1.189.0@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40
+ZIZMOR=ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
 OSV=ghcr.io/google/osv-scanner:v2.8.1@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612
 # Trivy 0.69.4 to 0.69.6 were malicious (GHSA-69fq-xp46-6x23). Check the advisory before changing this.
 TRIVY=aquasec/trivy:0.69.3@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c
@@ -42,6 +43,7 @@ for step in $steps; do
     code)
       run 'Semgrep: unsafe code' box "$SEMGREP" semgrep scan --metrics=off --disable-version-check --error \
         --config p/default --config p/javascript --config p/security-audit --config p/owasp-top-ten --config p/secrets --config p/xss .
+      run 'zizmor: unsafe GitHub Actions workflows' box "$ZIZMOR" --offline --no-progress --persona=pedantic .github
       run 'ESLint: bugs and unescaped HTML' node_box 'npx --no-install eslint .'
       ;;
     deps)

@@ -1,0 +1,24 @@
+name: HACS
+# The check HACS and the Home Assistant Marketplace ask for. It never sees a pull request's code.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: hacs
+  cancel-in-progress: true
+jobs:
+  hacs:
+    name: HACS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # The image behind hacs/action. Pinning hacs/action itself would still run whatever is tagged :main.
+      - uses: docker://ghcr.io/hacs/action:main@sha256:cd00fe11ceb74bd469c8511c32d37020c6bb42542d42d37a75be0878c28912a1
+        with:
+          category: plugin
+          comment: "false"
+          github_token: ${{ github.token }}
