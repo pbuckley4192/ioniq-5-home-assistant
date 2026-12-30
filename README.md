@@ -23,11 +23,13 @@ The model is a low-poly Ioniq 5, so the card is small and quick to load.
 
 ## Install
 
-### With HACS
+### With the Marketplace or HACS
 
 [![Open this repository in HACS in your Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=pbuckley4192&repository=ioniq-5-home-assistant&category=plugin)
 
-Press the button, add the repository, then press **Download** and go to step 3 below. If the button doesn't work, open [HACS](https://hacs.xyz), go to ⋮ → *Custom repositories* and add `https://github.com/pbuckley4192/ioniq-5-home-assistant` as type **Dashboard**.
+Press the button, choose **Add**, then **Install**, and go to step 3 below. It works with Home Assistant's built-in Marketplace, and with [HACS](https://hacs.xyz) on older versions, where the button is called **Download**. Either one asks you to connect a GitHub account first, if you haven't already.
+
+If the button doesn't work, add `https://github.com/pbuckley4192/ioniq-5-home-assistant` yourself: **Add from link** in the Marketplace, or ⋮ → *Custom repositories* in HACS, as type **Dashboard**.
 
 ### By hand
 
