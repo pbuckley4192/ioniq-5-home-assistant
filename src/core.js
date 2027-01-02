@@ -582,13 +582,45 @@ function makeZappi() {
   return { stand, unit, shell, word, bolt, stowed, write };
 }
 
+// Home Assistant takes a card off the page when you leave its tab, and puts it back, or makes a new one, when you
+// return. Building the 3D view is the slow part, so the last one for each car is kept for a while, ready to go back in.
+const KEEP = 5 * 60000;
+const kept = new Map();
+
+function keep(gl) {
+  discard(kept.get(gl.type));
+  kept.set(gl.type, gl);
+  gl.expiry = setTimeout(() => discard(gl), KEEP);
+}
+
+function takeBack(type) {
+  const gl = kept.get(type);
+  kept.delete(type);
+  clearTimeout(gl?.expiry);
+  return gl;
+}
+
+function discard(gl) {
+  if (!gl || gl.gone) return;
+  gl.gone = true;
+  clearTimeout(gl.expiry);
+  if (kept.get(gl.type) === gl) kept.delete(gl.type);
+  gl.scene.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose?.(); });
+  gl.env.dispose();
+  gl.renderer.dispose();
+  gl.renderer.forceContextLoss();
+}
+
 export class Car3dCard extends CarCard {
   static fields = ['color', 'steering', 'units', 'tyre_unit', 'tank', 'charger', 'charger_color'];
 
   getCardSize() { return 7; }
   getGridOptions() { return { columns: 'full', rows: 'auto', min_columns: 6 }; }
-  connectedCallback() { if (this.shadowRoot) this._start3d(); }
-  disconnectedCallback() { this._stop3d(); }
+  connectedCallback() { if (this.shadowRoot) this._show3d(); }
+  disconnectedCallback() {
+    const gl = this._detach();
+    if (gl) keep(gl);
+  }
 
   _build() {
     const m = this.car.model;
@@ -610,7 +642,7 @@ export class Car3dCard extends CarCard {
       const key = e.target.closest('button[data-key]')?.dataset.key;
       if (key) this._more(this._reader.id(key));
     });
-    if (this.isConnected) this._start3d();
+    if (this.isConnected) this._show3d();
   }
 
   _render(r, v) {
@@ -702,6 +734,18 @@ export class Car3dCard extends CarCard {
     else gl.intro = az;
   }
 
+  // The view kept from last time, or a new one once the rest of the card is on screen.
+  _show3d() {
+    if (this._gl || this._failed) return;
+    const gl = takeBack(this.car.type);
+    if (gl) {
+      this._attach(gl);
+      if (gl.car) this._ready(gl);
+      return;
+    }
+    requestAnimationFrame(() => setTimeout(() => { if (this.isConnected) this._start3d(); }));
+  }
+
   // Draws only when something moves.
   async _start3d() {
     if (this._gl || this._failed) return;
@@ -715,9 +759,7 @@ export class Car3dCard extends CarCard {
       this._showFallback(e);
       return;
     }
-    const gl = { renderer, canvas, az: this._homeAz(), el: START_EL, v: 0, radius: 1, zoom: 1, visible: true, target: new Vector3(), materials: {}, panels: {} };
-    this._gl = gl;
-    this._view.replaceChildren(canvas);
+    const gl = { type: this.car.type, renderer, canvas, az: this._homeAz(), el: START_EL, v: 0, radius: 1, zoom: 1, visible: true, target: new Vector3(), materials: {}, panels: {} };
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.toneMapping = ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
@@ -736,21 +778,16 @@ export class Car3dCard extends CarCard {
       gl.scene.add(light);
     }
     this._bindSpin(gl);
-    gl.resize = new ResizeObserver(() => this._resize(gl));
-    gl.resize.observe(canvas);
-    gl.seen = new IntersectionObserver(([e]) => { gl.visible = e.isIntersecting; if (gl.visible) this._draw(); });
-    gl.seen.observe(canvas);
-    gl.onShow = () => { if (!document.hidden) this._draw(); };
-    document.addEventListener('visibilitychange', gl.onShow);
+    this._attach(gl);
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
-      if (this._gl === gl) { this._stop3d(); this._showFallback(new Error('3D view was closed by the browser')); }
+      this._lost(gl, new Error('3D view was closed by the browser'));
     });
     try {
       const loader = new GLTFLoader();
       loader.setMeshoptDecoder(MeshoptDecoder);
       const { scene: car } = await loader.parseAsync(this.car.model.glb.slice().buffer, '');
-      if (this._gl !== gl) return;
+      if (gl.gone) return;
       this._dress(gl, car);
       gl.scene.add(car);
       const box = new Box3().setFromObject(car);
@@ -759,19 +796,66 @@ export class Car3dCard extends CarCard {
       gl.target.y -= gl.size.y * 0.09; // the near side hangs lower in perspective
       gl.floor = this._makeFloor(gl);
       gl.scene.add(gl.floor);
+      this._hinge(gl, car);
+      this._addPost(gl, car);
+      this._addZappi(gl, car);
+      this._addHalos(gl, car);
+      // Lets the browser prepare the shaders without holding up the page, where it can.
+      await gl.renderer.compileAsync(gl.scene, gl.camera);
+      if (gl.gone) return;
       gl.car = car;
-      this._hinge(gl);
-      this._addPost(gl);
-      this._addZappi(gl);
-      this._addHalos(gl);
-      this._resize(gl);
-      this._applyLook(false);
-      gl.az = this._homeAz();
-      if (!calm()) { gl.intro = gl.az; gl.az += 1.1; }
-      this._draw();
+      gl.card?._ready(gl, true); // may be a newer card by now, or none
     } catch (e) {
-      if (this._gl === gl) { this._stop3d(); this._showFallback(e); }
+      this._lost(gl, e);
     }
+  }
+
+  // Puts a view in this card.
+  _attach(gl) {
+    this._gl = gl;
+    gl.card = this;
+    this._view.replaceChildren(gl.canvas);
+    gl.resize = new ResizeObserver(() => this._resize(gl));
+    gl.resize.observe(gl.canvas);
+    gl.seen = new IntersectionObserver(([e]) => { gl.visible = e.isIntersecting; if (gl.visible) this._draw(); });
+    gl.seen.observe(gl.canvas);
+    gl.onShow = () => { if (!document.hidden) this._draw(); };
+    document.addEventListener('visibilitychange', gl.onShow);
+  }
+
+  _ready(gl, first = false) {
+    Object.assign(gl, { zoom: 1, el: START_EL, v: 0, intro: undefined, touched: false });
+    this._resize(gl);
+    this._applyLook(false);
+    gl.az = this._homeAz();
+    if (first && !calm()) { gl.intro = gl.az; gl.az += 1.1; }
+    this._draw();
+  }
+
+  // Takes the view out of this card, still in one piece.
+  _detach() {
+    const gl = this._gl;
+    if (!gl) return undefined;
+    this._gl = undefined;
+    gl.card = undefined;
+    cancelAnimationFrame(gl.frame);
+    gl.frame = undefined;
+    clearTimeout(gl.timer);
+    gl.resize.disconnect();
+    gl.seen.disconnect();
+    document.removeEventListener('visibilitychange', gl.onShow);
+    gl.canvas.remove();
+    for (const el of this.shadowRoot.querySelectorAll('.tyre')) el.style.visibility = 'hidden';
+    return gl;
+  }
+
+  // Something went wrong with a view, whichever card has it now.
+  _lost(gl, error) {
+    if (gl.gone) return;
+    const { card } = gl;
+    card?._detach();
+    discard(gl);
+    card?._showFallback(error);
   }
 
   // Meshes are named <panel>__<material>.
@@ -793,14 +877,14 @@ export class Car3dCard extends CarCard {
     });
   }
 
-  _hinge(gl) {
+  _hinge(gl, car) {
     for (const [name, [at, axis, angle]] of Object.entries(this.car.model.hinges)) {
       const pivot = new Group();
       pivot.position.set(...at);
-      gl.car.add(pivot);
-      gl.car.updateMatrixWorld(true);
+      car.add(pivot);
+      car.updateMatrixWorld(true);
       const parts = [];
-      gl.car.traverse((o) => { if (o.userData.panel === name) parts.push(o); });
+      car.traverse((o) => { if (o.userData.panel === name) parts.push(o); });
       for (const o of parts) pivot.attach(o);
       gl.panels[name] = { pivot, axis, angle, to: 0 };
     }
@@ -868,7 +952,7 @@ export class Car3dCard extends CarCard {
   }
 
   // Any charger that isn't the zappi: a plain post beside the port.
-  _addPost(gl) {
+  _addPost(gl, car) {
     const [px, , pz] = this.car.model.port;
     const s = Math.sign(px);
     const at = [px + s * 0.8, pz - 0.3];
@@ -886,11 +970,11 @@ export class Car3dCard extends CarCard {
       [px + s * 0.38, 0.018, pz + 0.2], [px + s * 0.6, 0.018, pz + 0.24], [px + s * 0.76, 0.018, pz + 0.06],
       [px + s * 0.74, 0.1, pz - 0.15], [px + s * 0.74, 0.45, pz - 0.22], [at[0], 0.74, at[1] + 0.08],
     ]);
-    gl.car.add(gl.post);
+    car.add(gl.post);
   }
 
   // The zappi on its post, at the end of the car nearest the charge port.
-  _addZappi(gl) {
+  _addZappi(gl, car) {
     const { at: [x, z], face, cable } = this.car.model.charger;
     const zappi = makeZappi();
     zappi.stand.position.set(x, 0, z);
@@ -906,7 +990,7 @@ export class Car3dCard extends CarCard {
     const foot = zappi.stand.localToWorld(new Vector3(-0.1, 0.018, 0.16)).toArray();
     zappi.lead = new Group();
     this._addCable(gl, zappi.lead, [...cable.map(([cx, cz]) => [cx, 0.018, cz]), foot, out(-0.07, -0.55, 0.05), out(-0.05, -0.3, 0), out(-0.05, -0.21, 0)]);
-    gl.car.add(zappi.stand, zappi.lead);
+    car.add(zappi.stand, zappi.lead);
     gl.zappi = zappi;
   }
 
@@ -923,14 +1007,14 @@ export class Car3dCard extends CarCard {
     zappi.write(z);
   }
 
-  _addHalos(gl) {
+  _addHalos(gl, car) {
     const map = this._glow([[0, 'rgba(255,250,235,.95)'], [0.25, 'rgba(255,245,215,.5)'], [1, 'rgba(255,240,200,0)']], 64);
     gl.halos = [1, -1].map((s) => {
       const [x, y, z] = this.car.model.lamp;
       const halo = new Sprite(new SpriteMaterial({ map, depthWrite: false, toneMapped: false }));
       halo.position.set(x * s, y, z);
       halo.scale.setScalar(0.55);
-      gl.car.add(halo);
+      car.add(halo);
       return halo;
     });
   }
@@ -951,23 +1035,6 @@ export class Car3dCard extends CarCard {
     }
   }
 
-  _stop3d() {
-    const gl = this._gl;
-    if (!gl) return;
-    this._gl = undefined;
-    cancelAnimationFrame(gl.frame);
-    clearTimeout(gl.timer);
-    gl.resize.disconnect();
-    gl.seen.disconnect();
-    document.removeEventListener('visibilitychange', gl.onShow);
-    gl.scene.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose?.(); });
-    for (const el of this.shadowRoot.querySelectorAll('.tyre')) el.style.visibility = 'hidden';
-    gl.env.dispose();
-    gl.renderer.dispose();
-    gl.renderer.forceContextLoss();
-    gl.canvas.remove();
-  }
-
   _showFallback(error) {
     console.warn('Car card: no 3D view.', this.localName, error);
     this._failed = true;
@@ -980,9 +1047,12 @@ export class Car3dCard extends CarCard {
   _resize(gl) {
     const { clientWidth: w, clientHeight: h } = gl.canvas;
     if (!w || !h) return;
-    gl.renderer.setSize(w, h, false);
-    gl.camera.aspect = w / h;
-    gl.camera.updateProjectionMatrix();
+    if (w !== gl.w || h !== gl.h) { // setting the size wipes the picture, even if it's the same
+      Object.assign(gl, { w, h });
+      gl.renderer.setSize(w, h, false);
+      gl.camera.aspect = w / h;
+      gl.camera.updateProjectionMatrix();
+    }
     if (gl.size) {
       // Far enough back that the car fits at every angle.
       const l = this._look ?? {};
@@ -1029,7 +1099,7 @@ export class Car3dCard extends CarCard {
       fingers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
       if (pinch) {
         if (fingers.size === 2) gl.zoom = Math.min(2.5, Math.max(0.7, (pinch.zoom * spread()) / Math.max(pinch.from, 1)));
-        this._draw(true);
+        gl.card?._draw(true);
         return;
       }
       if (!last || e.pointerId !== last.id) return;
@@ -1039,7 +1109,7 @@ export class Car3dCard extends CarCard {
       gl.v = -dx * 0.009;
       gl.az += gl.v;
       gl.el = Math.min(1.2, Math.max(0.02, gl.el + dy * 0.006));
-      this._draw(true);
+      gl.card?._draw(true);
     });
     const end = (e) => {
       fingers.delete(e.pointerId);
@@ -1051,13 +1121,13 @@ export class Car3dCard extends CarCard {
       if (!last || e.pointerId !== last.id) return;
       if (e.timeStamp - (last.t ?? 0) > 80) gl.v = 0; // held still before letting go
       last = undefined;
-      this._draw();
+      gl.card?._draw();
     };
     c.addEventListener('pointerup', end);
     c.addEventListener('pointercancel', end);
     c.addEventListener('dblclick', () => {
-      Object.assign(gl, { zoom: 1, az: this._homeAz(), el: START_EL, v: 0, intro: undefined, touched: false });
-      this._draw();
+      Object.assign(gl, { zoom: 1, az: gl.card._homeAz(), el: START_EL, v: 0, intro: undefined, touched: false });
+      gl.card?._draw();
     });
     c.addEventListener('keydown', (e) => {
       const step = { ArrowLeft: -0.2, ArrowRight: 0.2 }[e.key];
@@ -1066,7 +1136,7 @@ export class Car3dCard extends CarCard {
       gl.intro = undefined;
       gl.touched = true;
       gl.az += step;
-      this._draw();
+      gl.card?._draw();
     });
   }
 
@@ -1185,6 +1255,28 @@ const CSS_TRIPS = `${BASE_CSS}
   .all{width:100%;min-height:44px;text-align:center;color:var(--primary-color)}
 `;
 
+// Asked for once for all the cards, and kept for ten minutes, so coming back to a tab doesn't ask again.
+const histories = new Map();
+function askHistory(hass, period, start, counters) {
+  const key = [period, start.getTime(), ...counters.flat()].join();
+  const old = histories.get(key);
+  if (old && Date.now() - old.at < 600000) return old;
+  const past = { at: Date.now(), series: old?.series, done: false };
+  past.asked = hass.callWS({
+    type: 'recorder/statistics_during_period', start_time: start.toISOString(), period,
+    statistic_ids: counters.map(([, id]) => id), types: ['state'], units: { distance: 'km', energy: 'kWh' },
+  }).then((rows) => {
+    past.series = steps(counters.map(([k, id]) => [k, rows[id] ?? []]));
+    past.done = true;
+  }).catch((e) => {
+    if (histories.get(key) === past) histories.delete(key); // ask again next time
+    throw e;
+  });
+  if (histories.size > 8) histories.clear();
+  histories.set(key, past);
+  return past;
+}
+
 export class CarTripsCard extends CarCard {
   static fields = ['units', 'price', 'price_entity', 'show'];
 
@@ -1206,7 +1298,6 @@ export class CarTripsCard extends CarCard {
       if (b.dataset.period) {
         this._period = b.dataset.period;
         this._pick = undefined;
-        this._fetched = 0;
         this._load();
       } else if (b.dataset.bar) {
         this._pick = +b.dataset.bar;
@@ -1228,27 +1319,26 @@ export class CarTripsCard extends CarCard {
   // jumps whenever an integration is reinstalled.
   async _load() {
     const r = this._reader;
-    if (!this._hass || Date.now() - (this._fetched ?? 0) < 600000) { this._chart(); return; }
-    this._fetched = Date.now();
+    if (!this._hass) return;
     const period = this._period;
     const keys = this.car.counters.filter((k) => this._hass.states[r.id(k)]);
     const now = new Date();
     const start = period === 'month' ? new Date(now.getFullYear(), now.getMonth() - 12, 1)
       : new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7) - 12 * 7);
     if (!keys.length) { this._series = []; this._chart(); return; }
+    const past = askHistory(this._hass, period, start, keys.map((k) => [k, r.id(k)]));
+    this._series = past.series ?? (this._past === period ? this._series : undefined);
+    this._past = period;
+    this._chart();
+    if (past.done) return;
     try {
-      const rows = await this._hass.callWS({
-        type: 'recorder/statistics_during_period', start_time: start.toISOString(), period,
-        statistic_ids: keys.map((k) => r.id(k)), types: ['state'], units: { distance: 'km', energy: 'kWh' },
-      });
-      if (period !== this._period) return;
-      this._series = steps(keys.map((k) => [k, rows[r.id(k)] ?? []]));
+      await past.asked;
       this._error = undefined;
     } catch (e) {
-      this._fetched = 0;
-      this._series = [];
       this._error = e?.message ?? String(e);
     }
+    if (period !== this._period) return;
+    this._series = past.series ?? [];
     this._chart();
   }
 
